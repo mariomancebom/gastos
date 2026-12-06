@@ -1,7 +1,7 @@
 // Guarda la app en el móvil para que funcione sin internet.
 // Sube el número de versión cada vez que cambies algún archivo.
-const VERSION = 'gastos-v14';
-const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/store.js', 'js/icons.js', 'js/charts.js', 'js/lock.js', 'js/calendar.js', 'js/ui.js', 'js/goals.js', 'js/budget.js', 'js/quick.js', 'js/debts.js', 'js/heatmap.js', 'js/wrapped.js', 'manifest.json', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
+const VERSION = 'gastos-v16';
+const FILES = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/store.js', 'js/icons.js', 'js/charts.js', 'js/lock.js', 'js/calendar.js', 'js/ui.js', 'js/goals.js', 'js/budget.js', 'js/quick.js', 'js/debts.js', 'js/heatmap.js', 'js/wrapped.js', 'js/wealth.js', 'manifest.json', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

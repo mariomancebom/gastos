@@ -10,6 +10,7 @@ import { budgetCard, catRows, snapshot, checkBudgets, openCatBudgets, onTotalBud
 import { quickRow, addQuick, openQuick } from './quick.js';
 import { debtsCard, renderDebts, openDebt, debtClicks } from './debts.js';
 import { heatmapCard, dayDetail } from './heatmap.js';
+import { wealthCard, renderWealth, openAccount, wealthClicks, snapWealth, netWorth } from './wealth.js';
 import { openWrapped } from './wrapped.js';
 import { initLock, lockEnabled, bioEnabled, bioAvailable, bioRegister, bioDisable, setupPin, confirmPin, disableLock } from './lock.js';
 
@@ -120,6 +121,8 @@ function renderHome() {
     <button class="act" data-go="goals"><span class="act-ic">${icon('target', 22)}</span>Huchas</button>
     <button class="act" data-go="debts"><span class="act-ic">${icon('user', 22)}</span>Deudas</button>
   </section>
+
+  ${wealthCard()}
 
   ${quickRow()}
 
@@ -314,6 +317,7 @@ function renderSettings() {
     ${item('budget', 'target', '#7c5cff', 'Presupuesto mensual', store.state.budget ? fmt(store.state.budget) : 'Sin poner')}
     ${item('catBudgets', 'pie', '#3d8bff', 'Límites por categoría', String(Object.keys(store.state.catBudgets).length || ''))}
     ${item('quickEdit', 'sparkles', '#22d3ee', 'Gastos rápidos', String(store.state.quick.length || ''))}
+    ${item('goWealth', 'landmark', '#3d8bff', 'Patrimonio', store.state.accounts.length ? fmt(netWorth()) : '')}
     ${item('goGoals', 'target', '#2ee6a6', 'Huchas', String(store.state.goals.length || ''))}
     ${item('goDebts', 'user', '#ffb547', 'Deudas con amigos', String(store.state.debts.filter(d => !d.done).length || ''))}
     ${item('goSubs', 'repeat', '#ff5c8a', 'Suscripciones y pagos fijos', String(store.state.subs.length))}
@@ -333,8 +337,9 @@ function renderSettings() {
 
 // ---------- Navegación ----------
 const TABS = { home: ['home', 'Inicio', renderHome], tx: ['list', 'Movimientos', renderTx], stats: ['bars', 'Análisis', renderStats], settings: ['settings', 'Ajustes', renderSettings], subs: [null, null, renderSubs],
-  goals: [null, null, () => renderGoals(main)], debts: [null, null, () => renderDebts(main)] };
-const SUBVIEWS = ['subs', 'goals', 'debts'];
+  goals: [null, null, () => renderGoals(main)], debts: [null, null, () => renderDebts(main)],
+  wealth: [null, null, () => renderWealth(main)] };
+const SUBVIEWS = ['subs', 'goals', 'debts', 'wealth'];
 let prevTab = 'home';
 onRender(render); onGo(go);
 document.querySelectorAll('[data-tab]').forEach(b => {
@@ -347,6 +352,7 @@ $('addBtn').addEventListener('click', () => openTx(null, 'expense'));
 
 function render(animate = true) {
   if (donut) { donut.destroy(); donut = null; }
+  snapWealth();
   TABS[tab][2]();
   if (animate) { main.classList.remove('enter'); void main.offsetWidth; main.classList.add('enter'); }
 }
@@ -361,7 +367,7 @@ function go(t) {
 }
 
 // Clics de los módulos: data-goal-add="id" → goalAdd(id), etc.
-const CLICKS = { ...goalClicks, ...debtClicks,
+const CLICKS = { ...goalClicks, ...debtClicks, ...wealthClicks,
   quick: id => addQuick(id),
   wrapped: v => { const [y, m] = v.split('-').map(Number); openWrapped(y, m); },
   day: iso => {
@@ -401,6 +407,8 @@ function action(a) {
   else if (a === 'goSubs') go('subs');
   else if (a === 'goGoals') go('goals');
   else if (a === 'goDebts') go('debts');
+  else if (a === 'goWealth') go('wealth');
+  else if (a === 'newAccount') openAccount(null);
   else if (a === 'newGoal') openGoal(null);
   else if (a === 'newDebt') openDebt(null);
   else if (a === 'quickEdit') openQuick();

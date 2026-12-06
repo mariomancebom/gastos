@@ -53,7 +53,36 @@ export function toast(msg, opts = {}) {
 }
 
 // El campo de importe crece con lo que escribes
-export const autosize = el => { el.style.width = Math.max(1, el.value.length || 1) + 0.2 + 'ch'; };
+// Limpia lo escrito (solo cifras y una coma con 2 decimales), mide el ancho real
+// del texto y, si no cabe, reduce la letra en vez de cortar el número.
+const ctx = document.createElement('canvas').getContext('2d');
+const cleanAmount = v => {
+  let s = v.replace(/\./g, ',').replace(/[^\d,]/g, '');
+  const i = s.indexOf(',');
+  let int = i < 0 ? s : s.slice(0, i);
+  const dec = i < 0 ? null : s.slice(i + 1).replace(/,/g, '').slice(0, 2);
+  int = int.replace(/^0+(?=\d)/, '').slice(0, 7);
+  if (dec !== null && !int) int = '0';
+  return dec === null ? int : int + ',' + dec;
+};
+export const autosize = el => {
+  const clean = cleanAmount(el.value);
+  if (clean !== el.value) el.value = clean;
+  if (!el.dataset.fs) el.dataset.fs = parseFloat(getComputedStyle(el).fontSize);
+  const base = Number(el.dataset.fs);
+  const cs = getComputedStyle(el);
+  const text = el.value || el.placeholder || '0';
+  const ls = parseFloat(cs.letterSpacing) || 0;
+  ctx.font = `${cs.fontWeight} ${base}px ${cs.fontFamily}`;
+  const w = ctx.measureText(text).width + ls * text.length;
+  // Espacio libre: el ancho del contenedor menos el signo y el €
+  const wrap = el.parentElement;
+  let room = wrap.clientWidth - 24;
+  wrap.querySelectorAll('.sign, .cur').forEach(s => { room -= s.offsetWidth + 6; });
+  const scale = room > 0 && w + 8 > room ? Math.max(0.45, room / (w + 8)) : 1;
+  el.style.fontSize = base * scale + 'px';
+  el.style.width = Math.ceil(w * scale + 8) + 'px';
+};
 export const empty = (msg, ic = 'wallet') => `<div class="empty">${icon(ic, 34, 1.5)}${msg}</div>`;
 
 // Selector de categorías reutilizable

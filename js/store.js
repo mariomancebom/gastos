@@ -40,6 +40,9 @@ export function normalize(s) {
   s.goals = Array.isArray(s.goals) ? s.goals : [];       // huchas
   s.quick = Array.isArray(s.quick) ? s.quick : [];       // gastos rápidos
   s.debts = Array.isArray(s.debts) ? s.debts : [];       // deudas con amigos
+  s.accounts = Array.isArray(s.accounts) ? s.accounts : [];   // patrimonio: cuentas y bienes
+  s.wealthHist = s.wealthHist && typeof s.wealthHist === 'object' ? s.wealthHist : {};  // total por mes
+  s.wealthOpts = { goals: false, debts: true, ...(s.wealthOpts || {}) };
   s.catBudgets = s.catBudgets && typeof s.catBudgets === 'object' ? s.catBudgets : {};
   s.seenWrapped = s.seenWrapped || '';
   if (s.lastCat) { s.last.expense = s.lastCat; delete s.lastCat; }
