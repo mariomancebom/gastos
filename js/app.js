@@ -643,10 +643,12 @@ function download(name, text, type) {
   a.href = URL.createObjectURL(file); a.download = name; a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
+// Un concepto que empiece por = + - @ Excel lo ejecutaría como fórmula: se marca como texto
+const csvText = v => (/^[=+\-@\t\r]/.test(v) ? "'" + v : v);
 function exportCsv() {
   const rows = [['Fecha', 'Tipo', 'Categoría', 'Concepto', 'Importe']].concat(
     [...store.state.tx].sort((a, b) => a.date.localeCompare(b.date)).map(t => [
-      t.date, t.type === 'income' ? 'Ingreso' : 'Gasto', catOf(t).name, t.note || '',
+      t.date, t.type === 'income' ? 'Ingreso' : 'Gasto', catOf(t).name, csvText(t.note || ''),
       ((t.type === 'income' ? 1 : -1) * t.amount / 100).toFixed(2).replace('.', ',')]));
   const csv = '﻿' + rows.map(r => r.map(v => `"${String(v).replace(/"/g, '""')}"`).join(';')).join('\n');
   download(`movimientos-${isoDate(new Date())}.csv`, csv, 'text/csv');

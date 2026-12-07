@@ -31,21 +31,70 @@ export const catOf = t => BY_ID[t.cat] || (t.type === 'income' ? BY_ID.otros_in 
 // ---------- Guardado ----------
 const KEY = 'gastos.v1';
 
+// ---------- Validación ----------
+// Todo lo que se carga (del móvil o de una copia de seguridad) pasa por aquí: cada campo
+// se comprueba y lo que no tiene la forma esperada se corrige o se descarta. Así un archivo
+// manipulado no puede colar código en la pantalla ni romper la app.
+// (Se define todo aquí dentro porque se ejecuta antes que las utilidades de más abajo.)
+const V = {
+  str: (v, max = 80) => (typeof v === 'string' ? v.slice(0, max) : ''),
+  money: v => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(0, Math.min(n, 1e13)) : 0; },
+  signed: v => { const n = Math.round(Number(v)); return Number.isFinite(n) ? Math.max(-1e13, Math.min(n, 1e13)) : 0; },
+  date: (v, def = '') => (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v) ? v : def),
+  id: (v, p) => (typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : p + Date.now().toString(36) + Math.random().toString(36).slice(2, 8)),
+  one: (v, list, def) => (list.includes(v) ? v : def),
+  list: v => (Array.isArray(v) ? v.filter(x => x && typeof x === 'object' && !Array.isArray(x)) : []),
+  obj: v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {}),
+};
+const EXP_IDS = EXP.map(c => c.id), INC_IDS = INC.map(c => c.id);
+const GOAL_ICONS = ['plane', 'home', 'car', 'laptop', 'gift', 'heart', 'sparkles', 'wallet', 'book', 'shirt'];
+const ACCOUNT_KINDS = ['bank', 'cash', 'savings', 'invest', 'crypto', 'property', 'loan'];
+const nowIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+
 export function normalize(s) {
-  if (!s || !Array.isArray(s.tx)) return null;
-  s.tx.forEach(t => { if (!t.type) t.type = 'expense'; });
-  s.budget = s.budget || 0;
-  s.last = s.last || {};
-  s.subs = Array.isArray(s.subs) ? s.subs : [];
-  s.goals = Array.isArray(s.goals) ? s.goals : [];       // huchas
-  s.quick = Array.isArray(s.quick) ? s.quick : [];       // gastos rápidos
-  s.debts = Array.isArray(s.debts) ? s.debts : [];       // deudas con amigos
-  s.accounts = Array.isArray(s.accounts) ? s.accounts : [];   // patrimonio: cuentas y bienes
-  s.wealthHist = s.wealthHist && typeof s.wealthHist === 'object' ? s.wealthHist : {};  // total por mes
-  s.wealthOpts = { goals: false, debts: true, ...(s.wealthOpts || {}) };
-  s.catBudgets = s.catBudgets && typeof s.catBudgets === 'object' ? s.catBudgets : {};
-  s.seenWrapped = s.seenWrapped || '';
-  if (s.lastCat) { s.last.expense = s.lastCat; delete s.lastCat; }
+  if (!s || typeof s !== 'object' || !Array.isArray(s.tx)) return null;
+  const today = nowIso();
+  s.tx = V.list(s.tx).map(t => {
+    const type = V.one(t.type, ['expense', 'income'], 'expense');
+    return { ...t, id: V.id(t.id, 't'), created: V.money(t.created), type, amount: V.money(t.amount),
+      cat: V.one(t.cat, type === 'income' ? INC_IDS : EXP_IDS, type === 'income' ? 'otros_in' : 'otros'),
+      note: V.str(t.note, 60), date: V.date(t.date, today) };
+  });
+  s.budget = V.money(s.budget);
+  const last = V.obj(s.last);
+  if (s.lastCat) last.expense = s.lastCat;
+  delete s.lastCat;
+  s.last = {};
+  if (EXP_IDS.includes(last.expense)) s.last.expense = last.expense;
+  if (INC_IDS.includes(last.income)) s.last.income = last.income;
+  s.subs = V.list(s.subs).map(x => {
+    const r = V.obj(x.remind);
+    const next = V.date(x.next, today);
+    return { ...x, id: V.id(x.id, 's'), name: V.str(x.name, 40), amount: V.money(x.amount),
+      freq: V.one(x.freq, ['week', 'month', 'year'], 'month'), cat: V.one(x.cat, EXP_IDS, 'subs'), next,
+      day: Math.min(31, Math.max(1, Math.round(Number(x.day)) || Number(next.slice(8, 10)))),
+      remind: { days: (Array.isArray(r.days) ? r.days : [1, 0]).filter(d => [0, 1, 2, 3, 7].includes(d)),
+        time: typeof r.time === 'string' && /^\d{2}:\d{2}$/.test(r.time) ? r.time : '09:00' } };
+  });
+  s.goals = V.list(s.goals).map(g => ({ ...g, id: V.id(g.id, 'g'), name: V.str(g.name, 40), target: V.money(g.target),   // huchas
+    saved: V.money(g.saved), icon: V.one(g.icon, GOAL_ICONS, 'sparkles'), color: Math.abs(Math.round(Number(g.color))) % 6 || 0,
+    deadline: V.date(g.deadline), log: V.list(g.log).map(l => ({ date: V.date(l.date, today), amount: V.signed(l.amount) })) }));
+  s.quick = V.list(s.quick).map(q => ({ ...q, id: V.id(q.id, 'q'), name: V.str(q.name, 40), amount: V.money(q.amount),   // gastos rápidos
+    cat: V.one(q.cat, EXP_IDS, 'otros') }));
+  s.debts = V.list(s.debts).map(d => ({ ...d, id: V.id(d.id, 'd'), dir: V.one(d.dir, ['in', 'out'], 'in'),   // deudas con amigos
+    person: V.str(d.person, 40) || '?', amount: V.money(d.amount), note: V.str(d.note, 60), date: V.date(d.date, today),
+    done: V.date(d.done) }));
+  s.accounts = V.list(s.accounts).map(a => ({ ...a, id: V.id(a.id, 'a'), name: V.str(a.name, 40),   // patrimonio
+    kind: V.one(a.kind, ACCOUNT_KINDS, 'bank'), balance: V.money(a.balance), updated: V.date(a.updated) }));
+  const hist = V.obj(s.wealthHist);
+  s.wealthHist = {};
+  Object.keys(hist).forEach(k => { if (/^\d{4}-\d{2}$/.test(k)) s.wealthHist[k] = V.signed(hist[k]); });
+  const wo = V.obj(s.wealthOpts);
+  s.wealthOpts = { goals: wo.goals === true, debts: wo.debts !== false };
+  const cb = V.obj(s.catBudgets);
+  s.catBudgets = {};
+  Object.keys(cb).forEach(k => { if (EXP_IDS.includes(k) && V.money(cb[k])) s.catBudgets[k] = V.money(cb[k]); });
+  s.seenWrapped = typeof s.seenWrapped === 'string' && /^\d{4}-\d{1,2}$/.test(s.seenWrapped) ? s.seenWrapped : '';
   return s;
 }
 export const emptyState = () => normalize({ tx: [] });

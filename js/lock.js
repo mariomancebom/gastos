@@ -10,10 +10,21 @@ const write = v => (v ? localStorage.setItem(KEY, JSON.stringify(v)) : localStor
 export const lockEnabled = () => !!(read() && read().hash);
 export const bioEnabled = () => !!(read() && read().bio);
 
-async function hash(pin, salt) {
-  const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${salt}:${pin}`));
-  return [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+const hex = buf => [...new Uint8Array(buf)].map(b => b.toString(16).padStart(2, '0')).join('');
+// Formato antiguo (un solo SHA-256): se mantiene solo para poder actualizar códigos ya creados
+async function legacyHash(pin, salt) {
+  return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`${salt}:${pin}`)));
 }
+// PBKDF2 con muchas vueltas: cada intento cuesta tiempo, así probar las 10.000 combinaciones
+// de un código de 4 cifras pasa de ser instantáneo a llevar mucho más
+const ITER = 300000;
+async function hash(pin, salt, iter = ITER) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveBits']);
+  return hex(await crypto.subtle.deriveBits({ name: 'PBKDF2', hash: 'SHA-256', salt: enc.encode(salt), iterations: iter }, key, 256));
+}
+const checkPin = (pin, s) => (s.kdf === 'pbkdf2' ? hash(pin, s.salt, s.iter || ITER) : legacyHash(pin, s.salt));
+const newSecret = async pin => { const salt = toB64(rand(16)); return { salt, kdf: 'pbkdf2', iter: ITER, hash: await hash(pin, salt) }; };
 const rand = n => crypto.getRandomValues(new Uint8Array(n));
 const toB64 = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
 const fromB64 = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
@@ -146,8 +157,7 @@ async function press(k) {
       firstPin = entry; step = 1;
       setTimeout(() => { entry = ''; paintDots(); setText('Repite el código', 'Para confirmar'); busy = false; }, 220);
     } else if (entry === firstPin) {
-      const salt = toB64(rand(16));
-      write({ ...(s || {}), salt, hash: await hash(entry, salt), tries: 0, until: 0 });
+      write({ ...(s || {}), ...(await newSecret(entry)), tries: 0, until: 0 });
       paintDots('ok'); setTimeout(() => finish(true), 300);
     } else {
       step = 0; firstPin = '';
@@ -156,8 +166,10 @@ async function press(k) {
     return;
   }
   // Comprobar código
-  if (await hash(entry, s.salt) === s.hash) {
-    s.tries = 0; s.until = 0; write(s);
+  if (await checkPin(entry, s) === s.hash) {
+    s.tries = 0; s.until = 0;
+    if (s.kdf !== 'pbkdf2') Object.assign(s, await newSecret(entry));  // actualiza el formato antiguo
+    write(s);
     paintDots('ok'); setTimeout(() => finish(true), 250);
   } else {
     s.tries = (s.tries || 0) + 1;
