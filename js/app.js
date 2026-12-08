@@ -10,7 +10,7 @@ import { budgetCard, catRows, snapshot, checkBudgets, openCatBudgets, onTotalBud
 import { quickRow, addQuick, openQuick } from './quick.js';
 import { debtsCard, renderDebts, openDebt, debtClicks } from './debts.js';
 import { heatmapCard, dayDetail } from './heatmap.js';
-import { wealthCard, renderWealth, openAccount, wealthClicks, snapWealth, netWorth } from './wealth.js';
+import { wealthCard, renderWealth, openAccount, wealthClicks, snapWealth, netWorth, payAccounts, defaultAcc, accName } from './wealth.js';
 import { openWrapped } from './wrapped.js';
 import { initLock, lockEnabled, bioEnabled, bioAvailable, bioRegister, bioDisable, setupPin, confirmPin, disableLock } from './lock.js';
 
@@ -455,7 +455,7 @@ async function toggleBio() {
 // ---------- Hojas ----------
 
 // Añadir / editar movimiento
-let editing = null, sType = 'expense', sCat = 'comida';
+let editing = null, sType = 'expense', sCat = 'comida', sAcc = '';
 $('noteField').insertAdjacentHTML('afterbegin', icon('pencil', 16));
 $('dateField').insertAdjacentHTML('afterbegin', icon('calendar', 16));
 
@@ -466,7 +466,18 @@ function paintSheet() {
   $('typeSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.type === sType));
   $('catPicker').innerHTML = catsFor(sType).map(c =>
     `<button class="cat ${c.id === sCat ? 'sel' : ''}" data-cat="${c.id}" style="--c:${c.color}"><span class="tx-ic">${icon(c.icon, 22)}</span><span>${c.name}</span></button>`).join('');
+  // De qué cuenta sale (o a cuál entra) el dinero, para que el patrimonio se actualice solo
+  const accs = payAccounts();
+  if (sAcc && !accs.some(a => a.id === sAcc)) accs.push({ id: sAcc, name: accName(sAcc) || 'Cuenta eliminada' });
+  $('accWrap').hidden = !accs.length;
+  $('accPicker').innerHTML = [...accs.map(a => [a.id, esc(a.name)]), ['', 'Ninguna']]
+    .map(([id, n]) => `<button class="${id === sAcc ? 'on' : ''}" data-acc="${id}">${n}</button>`).join('');
 }
+$('accPicker').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  sAcc = b.dataset.acc;
+  $('accPicker').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+});
 function defaultCat(type) { return store.state.last[type] || (type === 'income' ? 'nomina' : 'comida'); }
 $('typeSeg').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b || b.dataset.type === sType) return;
@@ -486,6 +497,7 @@ function openTx(tx, type = 'expense') {
   editing = tx || null;
   sType = tx ? tx.type : type;
   sCat = tx ? tx.cat : defaultCat(sType);
+  sAcc = tx ? tx.acc || '' : defaultAcc();
   $('amountInput').value = tx ? (tx.amount / 100).toFixed(2).replace('.', ',') : '';
   $('noteInput').value = tx ? tx.note || '' : '';
   $('dateInput').value = tx ? tx.date : (isCurrent() ? isoDate(new Date()) : `${monthKey(view.y, view.m)}-01`);
@@ -497,7 +509,7 @@ function openTx(tx, type = 'expense') {
 $('saveBtn').addEventListener('click', () => {
   const amount = parseAmount($('amountInput').value);
   if (!amount) return;
-  const data = { type: sType, amount, cat: sCat, note: $('noteInput').value.trim(), date: $('dateInput').value || isoDate(new Date()) };
+  const data = { type: sType, amount, cat: sCat, note: $('noteInput').value.trim(), date: $('dateInput').value || isoDate(new Date()), acc: sAcc };
   const before = snapshot(data.date, sType === 'expense' ? sCat : null);
   if (editing && editing.type === 'expense' && editing.date.slice(0, 7) === data.date.slice(0, 7)) {
     before.total -= editing.amount;
@@ -506,9 +518,11 @@ $('saveBtn').addEventListener('click', () => {
   if (editing) Object.assign(editing, data);
   else store.state.tx.push({ id: uid(), created: Date.now(), ...data });
   store.state.last[sType] = sCat;
+  if (!editing && payAccounts().length) store.state.wealthOpts.main = sAcc;   // la próxima vez propone la misma cuenta
   const [y, m] = data.date.split('-').map(Number); view = { y, m: m - 1 };
   store.save(); close(); render(false);
-  toast(editing ? 'Cambios guardados' : sType === 'income' ? 'Ingreso añadido' : 'Gasto añadido');
+  const where = sAcc && accName(sAcc) ? ` · ${sType === 'income' ? 'a' : 'de'} ${accName(sAcc)}` : '';
+  toast((editing ? 'Cambios guardados' : sType === 'income' ? 'Ingreso añadido' : 'Gasto añadido') + where);
   if (sType === 'expense') checkBudgets(data.date, before);
 });
 $('deleteBtn').addEventListener('click', () => {
@@ -620,7 +634,7 @@ function paySub(id) {
   const date = s.next > isoDate(new Date()) ? isoDate(new Date()) : s.next;
   const before = snapshot(date, s.cat);
   store.state.tx.push({ id: uid(), created: Date.now(),
-    type: 'expense', amount: s.amount, cat: s.cat, note: s.name, date });
+    type: 'expense', amount: s.amount, cat: s.cat, note: s.name, date, acc: defaultAcc() });
   s.next = addFreq(s.next, s.freq, s.day);
   store.save(); render(false);
   toast(`${s.name} apuntado · próxima el ${dayLabel(s.next)}`);

@@ -3,6 +3,7 @@ import { icon } from './icons.js';
 import { store, fmt, esc, EXP, catOf, parseAmount, uid, today, toInput } from './store.js';
 import { $, makeSheet, open, close, toast, rerender, autosize, catGrid, pickCat } from './ui.js';
 import { snapshot, checkBudgets } from './budget.js';
+import { defaultAcc } from './wealth.js';
 
 // ---------- Fila de Inicio ----------
 export function quickRow() {
@@ -22,7 +23,7 @@ export function quickRow() {
 export function addQuick(id) {
   const x = store.state.quick.find(q => q.id === id); if (!x) return;
   const date = today(), before = snapshot(date, x.cat);
-  const tx = { id: uid(), created: Date.now(), type: 'expense', amount: x.amount, cat: x.cat, note: x.name, date };
+  const tx = { id: uid(), created: Date.now(), type: 'expense', amount: x.amount, cat: x.cat, note: x.name, date, acc: defaultAcc() };
   store.state.tx.push(tx); store.save(); rerender();
   toast(`${x.name} · −${fmt(x.amount)}`, { icon: 'check', undo: () => { store.state.tx = store.state.tx.filter(t => t !== tx); store.save(); rerender(); } });
   checkBudgets(date, before);

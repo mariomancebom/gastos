@@ -1,6 +1,6 @@
 // Patrimonio: tus cuentas y bienes con su saldo, lo que debes, y cómo evoluciona el total mes a mes.
 import { icon } from './icons.js';
-import { store, fmt, fmtBig, esc, parseAmount, uid, today, toInput, dayLabel, pad, monthOnly } from './store.js';
+import { store, fmt, fmtSigned, fmtBig, esc, parseAmount, uid, today, toInput, dayLabel, pad, monthOnly } from './store.js';
 import { areaChart } from './charts.js';
 import { $, makeSheet, open, close, toast, autosize, empty, rerender } from './ui.js';
 
@@ -24,14 +24,34 @@ const st = () => {
 };
 const KIND = Object.fromEntries(KINDS.map(k => [k.id, k]));
 const kindOf = a => KIND[a.kind] || KIND.bank;
-const signed = a => (kindOf(a).neg ? -a.balance : a.balance);
+
+// Saldo de verdad: el que escribiste más los movimientos que has apuntado en esa cuenta después.
+// Un gasto resta de una cuenta normal y aumenta lo que debes en una tarjeta o préstamo.
+export function moves(a) {
+  const neg = !!kindOf(a).neg;
+  return store.state.tx.reduce((t, x) => (x.acc === a.id && x.created > a.setAt
+    ? t + ((x.type === 'income') !== neg ? x.amount : -x.amount) : t), 0);
+}
+export const bal = a => a.balance + moves(a);
+const signed = a => (kindOf(a).neg ? -bal(a) : bal(a));
+
+// Cuentas donde se pueden apuntar gastos e ingresos (los bienes no)
+export const payAccounts = () => st().accounts.filter(a => a.kind !== 'property');
+// La cuenta que se propone al apuntar algo: la última que usaste, o la primera bancaria
+export function defaultAcc() {
+  const list = payAccounts(), m = st().wealthOpts.main;
+  if (m === '') return '';
+  const a = list.find(x => x.id === m) || list.find(x => x.kind === 'bank') || list.find(x => x.kind === 'cash') || list[0];
+  return a ? a.id : '';
+}
+export const accName = id => { const a = st().accounts.find(x => x.id === id); return a ? a.name : ''; };
 const curMonth = () => today().slice(0, 7);
 
 // ---------- Cálculos ----------
 export function breakdown() {
   const s = st(), o = s.wealthOpts;
-  const accounts = s.accounts.reduce((t, a) => t + (kindOf(a).neg ? 0 : a.balance), 0);
-  const owed = s.accounts.reduce((t, a) => t + (kindOf(a).neg ? a.balance : 0), 0);
+  const accounts = s.accounts.reduce((t, a) => t + (kindOf(a).neg ? 0 : bal(a)), 0);
+  const owed = s.accounts.reduce((t, a) => t + (kindOf(a).neg ? bal(a) : 0), 0);
   const goals = o.goals ? s.goals.reduce((t, g) => t + g.saved, 0) : 0;
   const open_ = s.debts.filter(d => !d.done);
   const friends = o.debts ? open_.reduce((t, d) => t + (d.dir === 'in' ? d.amount : -d.amount), 0) : 0;
@@ -95,14 +115,14 @@ export function renderWealth(main) {
   const s = st(), b = breakdown(), h = history(), d = delta();
   const assets = s.accounts.filter(a => !kindOf(a).neg), debts = s.accounts.filter(a => kindOf(a).neg);
   // Reparto por tipo (solo lo que suma)
-  const parts = KINDS.filter(k => !k.neg).map(k => ({ ...k, v: assets.filter(a => a.kind === k.id).reduce((t, a) => t + a.balance, 0) }));
+  const parts = KINDS.filter(k => !k.neg).map(k => ({ ...k, v: assets.filter(a => a.kind === k.id).reduce((t, a) => t + bal(a), 0) }));
   if (b.goals > 0) parts.push({ id: 'goals', name: 'Huchas', icon: 'target', color: '#14b8a6', v: b.goals });
   if (b.friends > 0) parts.push({ id: 'friends', name: 'Te deben', icon: 'user', color: '#ff9f43', v: b.friends });
   const shown = parts.filter(p => p.v > 0), sum = shown.reduce((t, p) => t + p.v, 0) || 1;
-  const row = a => { const k = kindOf(a); return `<button class="tx" data-account="${a.id}">
+  const row = a => { const k = kindOf(a), v = bal(a), m = moves(a); return `<button class="tx" data-account="${a.id}">
       <span class="tx-ic" style="--c:${k.color}">${icon(k.icon, 20)}</span>
-      <span class="tx-main"><b>${esc(a.name)}</b><small>${k.name}${a.updated ? ' · ' + dayLabel(a.updated) : ''}</small></span>
-      <span class="tx-amt ${k.neg ? 'neg' : ''}">${k.neg ? '−' : ''}${fmt(a.balance)}</span></button>`; };
+      <span class="tx-main"><b>${esc(a.name)}</b><small>${k.name}${m ? ` · ${m > 0 !== !!k.neg ? '+' : '−'}${fmt(Math.abs(m))} en movimientos` : a.updated ? ' · ' + dayLabel(a.updated) : ''}</small></span>
+      <span class="tx-amt ${k.neg || v < 0 ? 'neg' : ''}">${k.neg ? (v > 0 ? '−' : '') + fmt(Math.abs(v)) : fmtSigned(v)}</span></button>`; };
   const sw = (key, label, sub) => `<button class="menu-item" data-wealth-opt="${key}"><span class="grow">${label}<small class="opt-sub">${sub}</small></span><span class="sw ${s.wealthOpts[key] ? 'on' : ''}"></span></button>`;
 
   main.innerHTML = `
@@ -128,14 +148,14 @@ export function renderWealth(main) {
     ${shown.length ? `<div class="wealth-bar">${shown.map(p => `<i style="flex:${p.v};background:${p.color}"></i>`).join('')}</div>
     <div class="wealth-legend">${shown.map(p => `<span><i style="background:${p.color}"></i>${p.name}<b>${Math.round(p.v / sum * 100)} %</b></span>`).join('')}</div>` : ''}
   </section>
-  ${assets.length ? `<section class="glass card"><div class="card-h"><h2>Cuentas y bienes</h2></div>${assets.sort((a, z) => z.balance - a.balance).map(row).join('')}</section>` : ''}
+  ${assets.length ? `<section class="glass card"><div class="card-h"><h2>Cuentas y bienes</h2></div>${assets.sort((a, z) => bal(z) - bal(a)).map(row).join('')}</section>` : ''}
   ${debts.length ? `<section class="glass card"><div class="card-h"><h2>Préstamos y tarjetas</h2></div>${debts.map(row).join('')}</section>` : ''}
   ` : `<section class="glass card">${empty('Añade tus cuentas, efectivo, inversiones…<br>Pulsa + para empezar.', 'landmark')}</section>`}
   <section class="glass card">
     ${sw('goals', 'Sumar huchas', 'Actívalo si ese dinero no está ya en una de tus cuentas')}
     ${sw('debts', 'Sumar deudas con amigos', 'Lo que te deben suma y lo que debes resta')}
   </section>
-  <p class="about">Toca una cuenta para actualizar su saldo.<br>Hazlo de vez en cuando (por ejemplo, a final de mes) para ver bien la evolución.</p>`;
+  <p class="about">Los gastos e ingresos que apuntas se restan o suman a la cuenta que elijas al apuntarlos.<br>Si el saldo no cuadra con el del banco, toca la cuenta y escribe el real.</p>`;
 }
 
 // ---------- Crear / editar cuenta ----------
@@ -169,8 +189,9 @@ export function openAccount(a) {
   aKind = a ? a.kind : 'bank';
   $('aTitle').textContent = a ? a.name : 'Nueva cuenta';
   $('aName').value = a ? a.name : '';
-  $('aAmount').value = a ? toInput(a.balance) : '';
-  $('aPrev').textContent = a && a.updated ? ago(a.updated) : '';
+  $('aAmount').value = a ? (bal(a) < 0 ? '-' : '') + toInput(Math.abs(bal(a))) : '';
+  const m = a ? moves(a) : 0;
+  $('aPrev').textContent = !a ? '' : (a.updated ? ago(a.updated) : '') + (m ? ` · incluye ${m > 0 !== !!KIND[a.kind].neg ? '+' : '−'}${fmt(Math.abs(m))} de movimientos` : '');
   $('aSave').textContent = a ? 'Guardar' : 'Añadir';
   $('aDelete').hidden = !a;
   paint(); validate(); open(sheet);
@@ -179,8 +200,9 @@ export function openAccount(a) {
 $('aSave').addEventListener('click', () => {
   const name = $('aName').value.trim(), raw = $('aAmount').value.trim();
   if (!name || !raw) return;
-  const balance = parseAmount(raw);
-  const data = { name, kind: aKind, balance, updated: today() };
+  // Se permite saldo negativo (cuenta en descubierto) escribiendo un "-" delante
+  const balance = parseAmount(raw.replace(/^[-−]/, '')) * (/^[-−]/.test(raw) ? -1 : 1);
+  const data = { name, kind: aKind, balance, updated: today(), setAt: Date.now() };
   const before = editing ? signed(editing) : 0;
   if (editing) Object.assign(editing, data);
   else st().accounts.push({ id: 'a' + uid(), ...data });

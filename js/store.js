@@ -58,7 +58,8 @@ export function normalize(s) {
     const type = V.one(t.type, ['expense', 'income'], 'expense');
     return { ...t, id: V.id(t.id, 't'), created: V.money(t.created), type, amount: V.money(t.amount),
       cat: V.one(t.cat, type === 'income' ? INC_IDS : EXP_IDS, type === 'income' ? 'otros_in' : 'otros'),
-      note: V.str(t.note, 60), date: V.date(t.date, today) };
+      note: V.str(t.note, 60), date: V.date(t.date, today),
+      acc: typeof t.acc === 'string' && /^[\w-]{1,40}$/.test(t.acc) ? t.acc : '' };   // cuenta del patrimonio a la que afecta
   });
   s.budget = V.money(s.budget);
   const last = V.obj(s.last);
@@ -85,12 +86,13 @@ export function normalize(s) {
     person: V.str(d.person, 40) || '?', amount: V.money(d.amount), note: V.str(d.note, 60), date: V.date(d.date, today),
     done: V.date(d.done) }));
   s.accounts = V.list(s.accounts).map(a => ({ ...a, id: V.id(a.id, 'a'), name: V.str(a.name, 40),   // patrimonio
-    kind: V.one(a.kind, ACCOUNT_KINDS, 'bank'), balance: V.money(a.balance), updated: V.date(a.updated) }));
+    kind: V.one(a.kind, ACCOUNT_KINDS, 'bank'), balance: V.signed(a.balance), updated: V.date(a.updated),
+    setAt: V.money(a.setAt) || Date.now() }));   // momento en que escribiste el saldo: los movimientos posteriores lo ajustan
   const hist = V.obj(s.wealthHist);
   s.wealthHist = {};
   Object.keys(hist).forEach(k => { if (/^\d{4}-\d{2}$/.test(k)) s.wealthHist[k] = V.signed(hist[k]); });
   const wo = V.obj(s.wealthOpts);
-  s.wealthOpts = { goals: wo.goals === true, debts: wo.debts !== false };
+  s.wealthOpts = { goals: wo.goals === true, debts: wo.debts !== false, main: typeof wo.main === 'string' ? V.str(wo.main, 40) : null };
   const cb = V.obj(s.catBudgets);
   s.catBudgets = {};
   Object.keys(cb).forEach(k => { if (EXP_IDS.includes(k) && V.money(cb[k])) s.catBudgets[k] = V.money(cb[k]); });
