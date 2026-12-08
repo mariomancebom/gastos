@@ -562,3 +562,11 @@ html.locked main, html.locked .tabbar { visibility: hidden; }
 .wealth-legend b { color: #fff; font-weight: 600; font-variant-numeric: tabular-nums; }
 .tx-amt.neg { color: var(--bad); }
 .opt-sub { display: block; font-size: 12px; margin-top: 2px; }
+
+/* Avisos de saldo: cuenta que no llega para lo que se va a cobrar */
+.sub-row .tx-main small.short { display: flex; align-items: center; gap: 4px; color: #ff8fa3; font-weight: 600; }
+.acc-alert { border-color: rgba(255, 92, 108, .35); background: linear-gradient(135deg, rgba(255, 92, 108, .14), rgba(255, 181, 71, .06)); }
+.acc-alert-row { display: flex; align-items: center; gap: 12px; padding: 4px 0; }
+.acc-alert-row + .acc-alert-row { margin-top: 10px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .06); }
+.acc-alert-row .tx-main small { white-space: normal; line-height: 1.35; margin-top: 2px; }
+.acc-alert-row .tx-ic { flex-shrink: 0; }

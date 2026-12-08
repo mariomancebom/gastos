@@ -10,7 +10,8 @@ import { budgetCard, catRows, snapshot, checkBudgets, openCatBudgets, onTotalBud
 import { quickRow, addQuick, openQuick } from './quick.js';
 import { debtsCard, renderDebts, openDebt, debtClicks } from './debts.js';
 import { heatmapCard, dayDetail } from './heatmap.js';
-import { wealthCard, renderWealth, openAccount, wealthClicks, snapWealth, netWorth, payAccounts, defaultAcc, accName } from './wealth.js';
+import { wealthCard, renderWealth, openAccount, wealthClicks, snapWealth, netWorth, payAccounts, defaultAcc, accName,
+  accChips, subAcc, shortSubs, alertsCard, checkAccount, balOf } from './wealth.js';
 import { openWrapped } from './wrapped.js';
 import { initLock, lockEnabled, bioEnabled, bioAvailable, bioRegister, bioDisable, setupPin, confirmPin, disableLock } from './lock.js';
 
@@ -62,12 +63,12 @@ const whenLabel = n => (n < -1 ? `Venció hace ${-n} días` : n === -1 ? 'Venci�
 // Renovaciones de hoy, atrasadas o de los próximos 3 días
 const dueCount = () => store.state.subs.filter(s => daysUntil(s.next) <= 3).length;
 const sortedSubs = () => [...store.state.subs].sort((a, b) => a.next.localeCompare(b.next));
-function subRow(s) {
+function subRow(s, short = shortSubs()) {
   const c = catOf({ cat: s.cat, type: 'expense' }), n = daysUntil(s.next);
   return `<div class="sub-row ${n <= 0 ? 'due' : n <= 3 ? 'soon' : ''}">
     <button class="tx" data-sub="${s.id}">
       <span class="tx-ic" style="--c:${c.color}">${icon(c.icon, 20)}</span>
-      <span class="tx-main"><b>${esc(s.name)}</b><small>${whenLabel(n)}${Math.abs(n) <= 1 ? '' : ' · ' + dayLabel(s.next)} · ${FREQ[s.freq]}</small></span>
+      <span class="tx-main"><b>${esc(s.name)}</b><small>${whenLabel(n)}${Math.abs(n) <= 1 ? '' : ' · ' + dayLabel(s.next)} · ${FREQ[s.freq]}</small>${short[s.id] ? `<small class="short">${icon('alert', 12, 2.4)}No te llega en ${esc(short[s.id])}</small>` : ''}</span>
       ${n <= 0 ? '' : `<span class="tx-amt">${fmt(s.amount)}</span>`}
     </button>
     ${n <= 0 ? `<button class="pay" data-pay="${s.id}">${icon('check', 15, 2.6)}${fmt(s.amount)}</button>` : ''}
@@ -79,7 +80,7 @@ function upcomingCard() {
   if (!subs.length) return '';
   const monthly = subs.reduce((t, s) => t + monthlyCost(s), 0);
   return `<section class="glass card"><div class="card-h"><h2>Próximos pagos</h2><button class="link" data-go="subs">Ver todos</button></div>
-    ${subs.slice(0, 3).map(subRow).join('')}
+    ${subs.slice(0, 3).map(s => subRow(s)).join('')}
     <div class="summary" style="margin:8px 2px 0"><span>Gastos fijos al mes</span><b>${fmt(Math.round(monthly))}</b></div></section>`;
 }
 
@@ -121,6 +122,8 @@ function renderHome() {
     <button class="act" data-go="goals"><span class="act-ic">${icon('target', 22)}</span>Huchas</button>
     <button class="act" data-go="debts"><span class="act-ic">${icon('user', 22)}</span>Deudas</button>
   </section>
+
+  ${alertsCard()}
 
   ${wealthCard()}
 
@@ -295,7 +298,7 @@ function renderSubs() {
   </section>
   ${subs.length ? `<button class="btn cal" data-action="calAll">${icon('calPlus', 18)}Añadir todos los avisos al Calendario</button>` : ''}
   <section class="glass card">
-    ${subs.length ? subs.map(subRow).join('') : empty('Aún no tienes suscripciones.<br>Pulsa + para añadir la primera.', 'repeat')}
+    ${subs.length ? subs.map(s => subRow(s)).join('') : empty('Aún no tienes suscripciones.<br>Pulsa + para añadir la primera.', 'repeat')}
   </section>
   <p class="about">El Calendario del iPhone te avisará los días y a la hora que elijas en cada suscripción (toca una para cambiarlo).<br>Cuando pagues, pulsa el botón verde y se apunta el gasto solo.</p>`;
 }
@@ -467,11 +470,8 @@ function paintSheet() {
   $('catPicker').innerHTML = catsFor(sType).map(c =>
     `<button class="cat ${c.id === sCat ? 'sel' : ''}" data-cat="${c.id}" style="--c:${c.color}"><span class="tx-ic">${icon(c.icon, 22)}</span><span>${c.name}</span></button>`).join('');
   // De qué cuenta sale (o a cuál entra) el dinero, para que el patrimonio se actualice solo
-  const accs = payAccounts();
-  if (sAcc && !accs.some(a => a.id === sAcc)) accs.push({ id: sAcc, name: accName(sAcc) || 'Cuenta eliminada' });
-  $('accWrap').hidden = !accs.length;
-  $('accPicker').innerHTML = [...accs.map(a => [a.id, esc(a.name)]), ['', 'Ninguna']]
-    .map(([id, n]) => `<button class="${id === sAcc ? 'on' : ''}" data-acc="${id}">${n}</button>`).join('');
+  $('accWrap').hidden = !payAccounts().length;
+  $('accPicker').innerHTML = accChips(sAcc);
 }
 $('accPicker').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -511,6 +511,7 @@ $('saveBtn').addEventListener('click', () => {
   if (!amount) return;
   const data = { type: sType, amount, cat: sCat, note: $('noteInput').value.trim(), date: $('dateInput').value || isoDate(new Date()), acc: sAcc };
   const before = snapshot(data.date, sType === 'expense' ? sCat : null);
+  const prevBal = balOf(sAcc);
   if (editing && editing.type === 'expense' && editing.date.slice(0, 7) === data.date.slice(0, 7)) {
     before.total -= editing.amount;
     if (editing.cat === sCat) before.catTotal -= editing.amount;
@@ -523,7 +524,7 @@ $('saveBtn').addEventListener('click', () => {
   store.save(); close(); render(false);
   const where = sAcc && accName(sAcc) ? ` · ${sType === 'income' ? 'a' : 'de'} ${accName(sAcc)}` : '';
   toast((editing ? 'Cambios guardados' : sType === 'income' ? 'Ingreso añadido' : 'Gasto añadido') + where);
-  if (sType === 'expense') checkBudgets(data.date, before);
+  if (sType === 'expense' && !checkAccount(sAcc, prevBal)) checkBudgets(data.date, before);
 });
 $('deleteBtn').addEventListener('click', () => {
   if (!editing || !confirm('¿Eliminar este movimiento?')) return;
@@ -548,9 +549,11 @@ onTotalBudget(openBudget);
 $('budgetClear').addEventListener('click', () => { store.state.budget = 0; store.save(); close(); render(false); toast('Presupuesto quitado'); });
 
 // ---------- Suscripciones: ventana de editar ----------
-let editingSub = null, subFreq = 'month', subCat = 'subs', remindDays = [1, 0];
+let editingSub = null, subFreq = 'month', subCat = 'subs', remindDays = [1, 0], subAccSel = '';
 const DEFAULT_REMIND = { days: [1, 0], time: '09:00' };
 function paintSubSheet() {
+  $('subAccWrap').hidden = !payAccounts().length;
+  $('subAccPicker').innerHTML = accChips(subAccSel);
   $('freqSeg').querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.freq === subFreq));
   $('remindDays').querySelectorAll('button').forEach(b => b.classList.toggle('on', remindDays.includes(Number(b.dataset.d))));
   $('subCats').innerHTML = EXP.map(c =>
@@ -569,6 +572,11 @@ $('remindDays').addEventListener('click', e => {
   paintSubSheet();
 });
 $('remindTimeField').insertAdjacentHTML('afterbegin', icon('clock', 16));
+$('subAccPicker').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  subAccSel = b.dataset.acc;
+  $('subAccPicker').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
+});
 $('freqSeg').addEventListener('click', e => { const b = e.target.closest('button'); if (b) { subFreq = b.dataset.freq; paintSubSheet(); } });
 $('subCats').addEventListener('click', e => {
   const b = e.target.closest('.cat'); if (!b) return;
@@ -578,6 +586,7 @@ $('subCats').addEventListener('click', e => {
 function openSub(s) {
   editingSub = s || null;
   subFreq = s ? s.freq : 'month'; subCat = s ? s.cat : 'subs';
+  subAccSel = s ? subAcc(s) : defaultAcc();
   const r = (s && s.remind) || DEFAULT_REMIND;
   remindDays = [...r.days]; $('remindTime').value = r.time;
   $('subTitle').textContent = s ? 'Editar suscripción' : 'Nueva suscripción';
@@ -592,7 +601,7 @@ function openSub(s) {
   if (!s) setTimeout(() => $('subName').focus(), 300);
 }
 $('subSave').addEventListener('click', async () => {
-  const data = { name: $('subName').value.trim(), amount: parseAmount($('subAmount').value), freq: subFreq, cat: subCat, next: $('subNext').value };
+  const data = { name: $('subName').value.trim(), amount: parseAmount($('subAmount').value), freq: subFreq, cat: subCat, next: $('subNext').value, acc: subAccSel };
   if (!data.name || !data.amount || !data.next) return;
   data.day = Number(data.next.slice(8, 10));
   const oldRemind = editingSub && JSON.stringify(editingSub.remind || DEFAULT_REMIND);
@@ -601,6 +610,9 @@ $('subSave').addEventListener('click', async () => {
   if (sub) Object.assign(sub, data);
   else { sub = { id: 's' + Date.now().toString(36), ...data }; store.state.subs.push(sub); }
   store.save(); close(); render(false);
+  const shortIn = shortSubs()[sub.id];
+  if (shortIn) await modal({ ic: 'alert', color: '#ffb547', title: `No te llega en ${shortIn}`,
+    text: `Con lo que tienes ahora en ${shortIn} no cubres lo que se cobra de ${sub.name} (${fmt(sub.amount)}) en los próximos 30 días, contando tus otros pagos de esa cuenta. Te aviso en Inicio hasta que lo soluciones.` });
   const changed = editingSub && oldRemind !== JSON.stringify(sub.remind);
   if (!sub.remind.days.length) { toast(editingSub ? 'Cambios guardados' : 'Suscripción añadida (sin aviso)'); return; }
   if (!editingSub || changed) {
@@ -634,7 +646,7 @@ function paySub(id) {
   const date = s.next > isoDate(new Date()) ? isoDate(new Date()) : s.next;
   const before = snapshot(date, s.cat);
   store.state.tx.push({ id: uid(), created: Date.now(),
-    type: 'expense', amount: s.amount, cat: s.cat, note: s.name, date, acc: defaultAcc() });
+    type: 'expense', amount: s.amount, cat: s.cat, note: s.name, date, acc: subAcc(s) });
   s.next = addFreq(s.next, s.freq, s.day);
   store.save(); render(false);
   toast(`${s.name} apuntado · próxima el ${dayLabel(s.next)}`);

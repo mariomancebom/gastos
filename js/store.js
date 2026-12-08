@@ -73,6 +73,7 @@ export function normalize(s) {
     const next = V.date(x.next, today);
     return { ...x, id: V.id(x.id, 's'), name: V.str(x.name, 40), amount: V.money(x.amount),
       freq: V.one(x.freq, ['week', 'month', 'year'], 'month'), cat: V.one(x.cat, EXP_IDS, 'subs'), next,
+      acc: typeof x.acc === 'string' && /^[\w-]{0,40}$/.test(x.acc) ? x.acc : null,   // cuenta de la que se cobra (null = la habitual)
       day: Math.min(31, Math.max(1, Math.round(Number(x.day)) || Number(next.slice(8, 10)))),
       remind: { days: (Array.isArray(r.days) ? r.days : [1, 0]).filter(d => [0, 1, 2, 3, 7].includes(d)),
         time: typeof r.time === 'string' && /^\d{2}:\d{2}$/.test(r.time) ? r.time : '09:00' } };

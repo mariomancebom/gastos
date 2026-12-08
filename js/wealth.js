@@ -1,8 +1,8 @@
 // Patrimonio: tus cuentas y bienes con su saldo, lo que debes, y cómo evoluciona el total mes a mes.
 import { icon } from './icons.js';
-import { store, fmt, fmtSigned, fmtBig, esc, parseAmount, uid, today, toInput, dayLabel, pad, monthOnly } from './store.js';
+import { store, fmt, fmtSigned, fmtBig, esc, parseAmount, uid, today, toInput, dayLabel, pad, monthOnly, addFreq, daysUntil } from './store.js';
 import { areaChart } from './charts.js';
-import { $, makeSheet, open, close, toast, autosize, empty, rerender } from './ui.js';
+import { $, makeSheet, open, close, toast, autosize, empty, rerender, modal } from './ui.js';
 
 // Tipos de cuenta. "neg" resta del patrimonio (préstamos, tarjetas de crédito…)
 export const KINDS = [
@@ -45,6 +45,66 @@ export function defaultAcc() {
   return a ? a.id : '';
 }
 export const accName = id => { const a = st().accounts.find(x => x.id === id); return a ? a.name : ''; };
+
+// Botones para elegir cuenta (en gastos, ingresos y suscripciones)
+export function accChips(sel) {
+  const accs = payAccounts().map(a => [a.id, esc(a.name)]);
+  if (sel && !accs.some(([id]) => id === sel)) accs.push([sel, esc(accName(sel) || 'Cuenta eliminada')]);
+  return [...accs, ['', 'Ninguna']].map(([id, n]) => `<button class="${id === sel ? 'on' : ''}" data-acc="${id}">${n}</button>`).join('');
+}
+
+// ---------- Avisos de saldo ----------
+const AHEAD = 30;   // días hacia delante que se miran
+// Cuenta de la que se cobra una suscripción (las antiguas, sin elegir, usan la habitual)
+export const subAcc = s => (s.acc === null || s.acc === undefined ? defaultAcc() : s.acc);
+// Cobros de suscripciones de una cuenta en los próximos días, en orden
+function upcoming(a) {
+  const out = [];
+  st().subs.filter(s => subAcc(s) === a.id).forEach(s => {
+    for (let d = s.next, i = 0; daysUntil(d) <= AHEAD && i < 10; d = addFreq(d, s.freq, s.day), i++) out.push({ s, d });
+  });
+  return out.sort((x, y) => x.d.localeCompare(y.d));
+}
+// Estado de cada cuenta: saldo, lo que se va a cobrar y qué suscripciones no llegan a cubrirse
+function forecast() {
+  return payAccounts().filter(a => !kindOf(a).neg).map(a => {
+    const b = bal(a), list = upcoming(a);
+    let left = b; const short = [];
+    list.forEach(({ s }) => { left -= s.amount; if (left < 0 && !short.includes(s)) short.push(s); });
+    return { a, b, need: list.reduce((t, x) => t + x.s.amount, 0), left, short };
+  });
+}
+// Suscripciones que se van a cobrar sin saldo suficiente: id → nombre de la cuenta
+export function shortSubs() {
+  const m = {};
+  forecast().forEach(f => f.short.forEach(s => (m[s.id] = f.a.name)));
+  return m;
+}
+const names = list => { const n = [...new Set(list.map(s => s.name))]; return n.length > 2 ? `${n.slice(0, 2).join(', ')} y ${n.length - 2} más` : n.join(' y '); };
+function alertOf(f) {
+  if (f.b < 0) return { lvl: 2, title: `${f.a.name} en números rojos`, text: `Tienes ${fmtSigned(f.b)}${f.need ? ` y en los próximos ${AHEAD} días se cobran ${fmt(f.need)} más` : ''}.` };
+  if (f.left < 0) return { lvl: 1, title: `No te llega en ${f.a.name}`, text: `Te quedan ${fmt(f.b)} y en los próximos ${AHEAD} días se cobran ${fmt(f.need)} (${names(f.short)}). Te faltan ${fmt(-f.left)}.` };
+  return null;
+}
+// Tarjeta roja en Inicio cuando alguna cuenta no llega
+export function alertsCard() {
+  const list = forecast().map(alertOf).filter(Boolean).sort((a, z) => z.lvl - a.lvl);
+  if (!list.length) return '';
+  return `<section class="glass card acc-alert" data-go="wealth">${list.map(x => `
+    <div class="acc-alert-row"><span class="tx-ic" style="--c:${x.lvl === 2 ? '#ff5c6c' : '#ffb547'}">${icon('alert', 20)}</span>
+    <span class="tx-main"><b>${esc(x.title)}</b><small>${esc(x.text)}</small></span></div>`).join('')}</section>`;
+}
+// Después de apuntar un gasto: avisa si la cuenta acaba de quedarse sin saldo para lo que viene.
+// Devuelve true si ha mostrado aviso (para no taparlo con otro).
+export function checkAccount(id, prev) {
+  const f = forecast().find(x => x.a.id === id);
+  if (!f || prev === null) return false;
+  const was = prev - f.need, x = alertOf(f);
+  if (!x || (f.b < 0 ? prev < 0 : was < 0)) return false;   // ya estaba así antes: no repetir
+  modal({ ic: 'alert', color: x.lvl === 2 ? '#ff5c6c' : '#ffb547', title: x.title, text: x.text });
+  return true;
+}
+export const balOf = id => { const a = st().accounts.find(x => x.id === id); return a ? bal(a) : null; };
 const curMonth = () => today().slice(0, 7);
 
 // ---------- Cálculos ----------
