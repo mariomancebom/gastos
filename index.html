@@ -38,6 +38,7 @@
   <div class="seg3" id="typeSeg">
     <button data-type="expense">Gasto</button>
     <button data-type="income">Ingreso</button>
+    <button data-type="transfer" hidden>Transferencia</button>
   </div>
   <div class="amount-wrap">
     <span class="sign" id="amountSign">−</span>
@@ -74,6 +75,10 @@
 <div class="sheet" id="subSheet" role="dialog" aria-modal="true">
   <div class="grab"></div>
   <h3 id="subTitle">Nueva suscripción</h3>
+  <div class="seg3" id="subKind">
+    <button data-k="out">Pago fijo</button>
+    <button data-k="in">Ingreso fijo</button>
+  </div>
   <label class="field wide"><input id="subName" placeholder="Nombre: Claude, Netflix, bono metro…" autocomplete="off" maxlength="40"></label>
   <div class="amount-wrap">
     <input id="subAmount" inputmode="decimal" placeholder="0" autocomplete="off">
@@ -84,7 +89,7 @@
     <button data-freq="month">Mensual</button>
     <button data-freq="year">Anual</button>
   </div>
-  <div class="field-label">Próxima renovación</div>
+  <div class="field-label" id="subNextLabel">Próxima renovación</div>
   <label class="field wide" id="subNextField"><input id="subNext" type="date"></label>
   <div class="field-label">Aviso · elige cuándo (puedes marcar varios)</div>
   <div class="chips-pick" id="remindDays">
@@ -96,7 +101,7 @@
   </div>
   <label class="field wide" id="remindTimeField"><span class="sm">A las</span><input id="remindTime" type="time" value="09:00"></label>
   <div id="subAccWrap" hidden>
-    <div class="field-label">Se cobra de</div>
+    <div class="field-label" id="subAccLabel">Se cobra de</div>
     <div class="chips-pick" id="subAccPicker"></div>
   </div>
   <div class="field-label">Categoría</div>

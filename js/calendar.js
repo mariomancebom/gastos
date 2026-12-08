@@ -30,9 +30,9 @@ export function subEvent(sub, amount) {
     `DTSTART;VALUE=DATE:${ymd(sub.next)}`,
     `DTEND;VALUE=DATE:${nextDay(sub.next)}`,
     `RRULE:FREQ=${RULE[sub.freq]}`,
-    `SUMMARY:${txt(`Renovación ${sub.name} · ${amount}`)}`,
-    `DESCRIPTION:${txt(`Hoy se renueva ${sub.name} (${amount}). Márcalo como pagado en Gastos.`)}`,
-    ...r.days.flatMap(d => alarm(d, r.time, `${whenText(d)} se renueva ${sub.name} (${amount})`)),
+    `SUMMARY:${txt(sub.inc ? `Cobro ${sub.name} · ${amount}` : `Renovación ${sub.name} · ${amount}`)}`,
+    `DESCRIPTION:${txt(sub.inc ? `Hoy cobras ${sub.name} (${amount}). Márcalo como recibido en Gastos.` : `Hoy se renueva ${sub.name} (${amount}). Márcalo como pagado en Gastos.`)}`,
+    ...r.days.flatMap(d => alarm(d, r.time, `${whenText(d)} ${sub.inc ? 'cobras' : 'se renueva'} ${sub.name} (${amount})`)),
     'END:VEVENT',
   ];
 }

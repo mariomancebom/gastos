@@ -570,3 +570,24 @@ html.locked main, html.locked .tabbar { visibility: hidden; }
 .acc-alert-row + .acc-alert-row { margin-top: 10px; padding-top: 12px; border-top: 1px solid rgba(255, 255, 255, .06); }
 .acc-alert-row .tx-main small { white-space: normal; line-height: 1.35; margin-top: 2px; }
 .acc-alert-row .tx-ic { flex-shrink: 0; }
+
+/* Tarjeta principal con el patrimonio */
+.hero-wealth { cursor: pointer; }
+.chip.delta.up { color: var(--in); border-color: rgba(46, 230, 166, .3); }
+.chip.delta.down { color: #ff8fa3; border-color: rgba(255, 143, 163, .3); }
+.chip.delta.down svg { transform: scaleY(-1); }
+.hero-wealth .chips { flex-wrap: nowrap; align-items: center; }
+.hero-wealth .io { margin-left: auto; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; font-size: 13px; font-weight: 600; font-variant-numeric: tabular-nums; color: rgba(255, 255, 255, .85); white-space: nowrap; }
+.hero-wealth .io span { display: inline-flex; align-items: center; gap: 4px; }
+.hero-wealth .io .in svg { color: var(--in); }
+.hero-wealth .io .out svg { color: #ff8fa3; }
+.hero-wealth .chip.delta { white-space: nowrap; }
+
+/* Ingresos fijos, transferencias y copia de seguridad */
+.pay.inc { background: linear-gradient(135deg, #7ef0ff, #3d8bff); box-shadow: 0 4px 16px rgba(61, 139, 255, .4); }
+.sheet[data-type="income"] #subAmount { color: var(--in); }
+.backup-card { border-color: rgba(61, 139, 255, .3); }
+.backup-btns { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
+.backup-btns .btn { padding: 11px; font-size: 15px; margin: 0; }
+.tx-amt.muted { color: var(--muted); font-weight: 600; }
+.card-h .muted.sm { font-weight: 600; }

@@ -228,11 +228,16 @@ function smooth(pts) {
   return d;
 }
 
-export function areaChart({ series, w = 340, h = 160, len, pad = 8, axis = null, dot = true }) {
+// fit: ajusta la escala a los datos en vez de empezar en 0 (para ver bien variaciones de un total grande)
+export function areaChart({ series, w = 340, h = 160, len, pad = 8, axis = null, dot = true, fit = false }) {
   const id = 'a' + (++uid);
   const n = len || Math.max(...series.map(s => s.values.length));
   const all = series.flatMap(s => s.values);
-  const max = Math.max(1, ...all), min = Math.min(0, ...all);
+  let max = Math.max(1, ...all), min = Math.min(0, ...all);
+  if (fit) {
+    const lo = Math.min(...all), hi = Math.max(...all), m = (hi - lo) * 0.15 || Math.abs(hi) * 0.05 || 1;
+    min = lo - m; max = hi + m;
+  }
   const bottomPad = axis ? 22 : pad;
   const x = i => pad + (n <= 1 ? 0 : i / (n - 1)) * (w - pad * 2);
   const y = v => pad + (1 - (v - min) / (max - min || 1)) * (h - pad - bottomPad);

@@ -1,6 +1,6 @@
 // Patrimonio: tus cuentas y bienes con su saldo, lo que debes, y cómo evoluciona el total mes a mes.
 import { icon } from './icons.js';
-import { store, fmt, fmtSigned, fmtBig, esc, parseAmount, uid, today, toInput, dayLabel, pad, monthOnly, addFreq, daysUntil } from './store.js';
+import { store, fmt, fmtSigned, fmtBig, esc, parseAmount, uid, today, toInput, dayLabel, pad, monthOnly, addFreq, daysUntil, monthKey } from './store.js';
 import { areaChart } from './charts.js';
 import { $, makeSheet, open, close, toast, autosize, empty, rerender, modal } from './ui.js';
 
@@ -20,17 +20,29 @@ const st = () => {
   if (!Array.isArray(s.accounts)) s.accounts = [];
   if (!s.wealthHist || typeof s.wealthHist !== 'object') s.wealthHist = {};
   if (!s.wealthOpts) s.wealthOpts = { goals: false, debts: true };
+  if (!Array.isArray(s.transfers)) s.transfers = [];
+  if (!Array.isArray(s.adjust)) s.adjust = [];
   return s;
 };
 const KIND = Object.fromEntries(KINDS.map(k => [k.id, k]));
 const kindOf = a => KIND[a.kind] || KIND.bank;
 
-// Saldo de verdad: el que escribiste más los movimientos que has apuntado en esa cuenta después.
-// Un gasto resta de una cuenta normal y aumenta lo que debes en una tarjeta o préstamo.
+// Todo lo que mete o saca dinero de una cuenta: gastos e ingresos apuntados en ella y transferencias.
+// v es el dinero que entra (+) o sale (−) de la cuenta.
+function flows() {
+  const s = st(), out = [];
+  s.tx.forEach(x => { if (x.acc) out.push({ acc: x.acc, date: x.date, created: x.created, v: x.type === 'income' ? x.amount : -x.amount }); });
+  s.transfers.forEach(t => {
+    out.push({ acc: t.from, date: t.date, created: t.created, v: -t.amount });
+    out.push({ acc: t.to, date: t.date, created: t.created, v: t.amount });
+  });
+  return out;
+}
+// Saldo de verdad: el que escribiste más lo que ha entrado y salido de esa cuenta después.
+// En una tarjeta o préstamo es al revés: lo que sale aumenta lo que debes.
 export function moves(a) {
-  const neg = !!kindOf(a).neg;
-  return store.state.tx.reduce((t, x) => (x.acc === a.id && x.created > a.setAt
-    ? t + ((x.type === 'income') !== neg ? x.amount : -x.amount) : t), 0);
+  const sign = kindOf(a).neg ? -1 : 1;
+  return flows().reduce((t, f) => (f.acc === a.id && f.created > a.setAt ? t + f.v * sign : t), 0);
 }
 export const bal = a => a.balance + moves(a);
 const signed = a => (kindOf(a).neg ? -bal(a) : bal(a));
@@ -57,21 +69,30 @@ export function accChips(sel) {
 const AHEAD = 30;   // días hacia delante que se miran
 // Cuenta de la que se cobra una suscripción (las antiguas, sin elegir, usan la habitual)
 export const subAcc = s => (s.acc === null || s.acc === undefined ? defaultAcc() : s.acc);
-// Cobros de suscripciones de una cuenta en los próximos días, en orden
+// Pagos e ingresos fijos de una cuenta en los próximos días, en orden.
+// Si coinciden el mismo día se cuentan antes los pagos, por si la nómina llega tarde.
 function upcoming(a) {
   const out = [];
   st().subs.filter(s => subAcc(s) === a.id).forEach(s => {
     for (let d = s.next, i = 0; daysUntil(d) <= AHEAD && i < 10; d = addFreq(d, s.freq, s.day), i++) out.push({ s, d });
   });
-  return out.sort((x, y) => x.d.localeCompare(y.d));
+  return out.sort((x, y) => x.d.localeCompare(y.d) || (x.s.inc ? 1 : 0) - (y.s.inc ? 1 : 0));
 }
-// Estado de cada cuenta: saldo, lo que se va a cobrar y qué suscripciones no llegan a cubrirse
+// Va sumando y restando lo que entra y sale para ver si en algún momento la cuenta se queda corta
+function simulate(start, list) {
+  let left = start, min = start, fail = -1; const short = [];
+  list.forEach((x, i) => {
+    left += x.s.inc ? x.s.amount : -x.s.amount;
+    if (!x.s.inc && left < 0) { if (fail < 0) fail = i; if (!short.includes(x.s)) short.push(x.s); }
+    min = Math.min(min, left);
+  });
+  return { left, min, fail, short };
+}
+// Estado de cada cuenta: saldo, lo que va a entrar y salir y qué pagos no llegan a cubrirse
 function forecast() {
   return payAccounts().filter(a => !kindOf(a).neg).map(a => {
     const b = bal(a), list = upcoming(a);
-    let left = b; const short = [];
-    list.forEach(({ s }) => { left -= s.amount; if (left < 0 && !short.includes(s)) short.push(s); });
-    return { a, b, need: list.reduce((t, x) => t + x.s.amount, 0), left, short };
+    return { a, b, list, ...simulate(b, list) };
   });
 }
 // Suscripciones que se van a cobrar sin saldo suficiente: id → nombre de la cuenta
@@ -81,10 +102,19 @@ export function shortSubs() {
   return m;
 }
 const names = list => { const n = [...new Set(list.map(s => s.name))]; return n.length > 2 ? `${n.slice(0, 2).join(', ')} y ${n.length - 2} más` : n.join(' y '); };
+const outSum = list => list.reduce((t, x) => t + (x.s.inc ? 0 : x.s.amount), 0);
 function alertOf(f) {
-  if (f.b < 0) return { lvl: 2, title: `${f.a.name} en números rojos`, text: `Tienes ${fmtSigned(f.b)}${f.need ? ` y en los próximos ${AHEAD} días se cobran ${fmt(f.need)} más` : ''}.` };
-  if (f.left < 0) return { lvl: 1, title: `No te llega en ${f.a.name}`, text: `Te quedan ${fmt(f.b)} y en los próximos ${AHEAD} días se cobran ${fmt(f.need)} (${names(f.short)}). Te faltan ${fmt(-f.left)}.` };
-  return null;
+  const need = outSum(f.list);
+  if (f.b < 0) return { lvl: 2, title: `${f.a.name} en números rojos`, text: `Tienes ${fmtSigned(f.b)}${need ? ` y en los próximos ${AHEAD} días se cobran ${fmt(need)} más` : ''}.` };
+  if (f.min >= 0) return null;
+  // ¿Hay un ingreso fijo (la nómina…) que llega después del primer pago que no se cubre?
+  const i = f.list.findIndex((x, k) => k > f.fail && x.s.inc);
+  if (i > 0) {
+    const inc = f.list[i];
+    return { lvl: 1, title: `No te llega en ${f.a.name}`, text: `Te quedan ${fmt(f.b)} y antes de que llegue ${inc.s.name} (${dayLabel(inc.d).toLowerCase() === 'hoy' ? 'hoy' : dayLabel(inc.d)}) se cobran ${fmt(outSum(f.list.slice(0, i)))} (${names(f.short)}). Te faltan ${fmt(-f.min)}.` };
+  }
+  const withInc = f.list.some(x => x.s.inc) ? ', aun contando lo que te entra' : '';
+  return { lvl: 1, title: `No te llega en ${f.a.name}`, text: `Te quedan ${fmt(f.b)} y en los próximos ${AHEAD} días se cobran ${fmt(need)} (${names(f.short)})${withInc}. Te faltan ${fmt(-f.min)}.` };
 }
 // Tarjeta roja en Inicio cuando alguna cuenta no llega
 export function alertsCard() {
@@ -99,8 +129,8 @@ export function alertsCard() {
 export function checkAccount(id, prev) {
   const f = forecast().find(x => x.a.id === id);
   if (!f || prev === null) return false;
-  const was = prev - f.need, x = alertOf(f);
-  if (!x || (f.b < 0 ? prev < 0 : was < 0)) return false;   // ya estaba así antes: no repetir
+  const x = alertOf(f);
+  if (!x || (f.b < 0 ? prev < 0 : simulate(prev, f.list).min < 0)) return false;   // ya estaba así antes: no repetir
   modal({ ic: 'alert', color: x.lvl === 2 ? '#ff5c6c' : '#ffb547', title: x.title, text: x.text });
   return true;
 }
@@ -118,6 +148,23 @@ export function breakdown() {
   return { accounts, owed, goals, friends, total: accounts - owed + goals + friends };
 }
 export const netWorth = () => breakdown().total;
+export const hasAccounts = () => st().accounts.length > 0;
+
+// Patrimonio día a día de un mes, a partir del total de hoy y de los movimientos que lo han ido cambiando.
+// Devuelve los valores (en euros) desde el final del mes anterior hasta el día "upto", y cuánto ha variado.
+export function monthWealth(y, m, upto) {
+  const acc = Object.fromEntries(st().accounts.map(a => [a.id, a]));
+  // Lo que ha entrado y salido de tus cuentas (las transferencias se compensan solas) y las correcciones a mano.
+  // Aquí cuentan todos los movimientos, también los anteriores a la última vez que escribiste el saldo:
+  // ese saldo ya los incluye, pero ocurrieron en su fecha y forman parte de cómo ha ido cambiando el total.
+  const eff = flows().filter(f => acc[f.acc]).concat(st().adjust.filter(a => acc[a.acc]));
+  const now = netWorth(), key = monthKey(y, m);
+  // Lo que ha cambiado el patrimonio después del día indicado
+  const after = d => eff.reduce((t, f) => (f.date > d ? t + f.v : t), 0);
+  const vals = [];
+  for (let d = 0; d <= upto; d++) vals.push(now - after(d === 0 ? key + '-00' : `${key}-${pad(d)}`));
+  return { vals: vals.map(v => v / 100), end: vals[vals.length - 1], change: vals[vals.length - 1] - vals[0] };
+}
 
 // Guarda el total del mes actual, para poder ver la evolución
 export function snapWealth() {
@@ -142,16 +189,17 @@ function history(n = 12) {
   }
   return out;
 }
+// Lo que ha variado tu patrimonio en lo que va de mes
 function delta() {
-  const h = history(2);
-  return h.length === 2 ? h[1].v - h[0].v : null;
+  const t = new Date();
+  return monthWealth(t.getFullYear(), t.getMonth(), t.getDate()).change;
 }
-const deltaChip = d => (d === null ? '' : `<span class="chip ${d >= 0 ? 'in' : 'out'}">${icon(d >= 0 ? 'arrowOut' : 'arrowIn', 15, 2.2)}${d >= 0 ? '+' : '−'}${fmt(Math.abs(d))} este mes</span>`);
+const deltaChip = d => `<span class="chip delta ${d >= 0 ? 'up' : 'down'}">${icon('trend', 15, 2.2)}${d >= 0 ? '+' : '−'}${fmt(Math.abs(d))} este mes</span>`;
 function chart(h, height) {
   const vals = h.map(p => p.v / 100);
   if (vals.length === 1) vals.unshift(vals[0]);
   const neg = vals[vals.length - 1] < 0;
-  return areaChart({ series: [{ values: vals, color: neg ? '#ff8fa3' : '#7ef0ff', fill: true }], w: 340, h: height, pad: 6 });
+  return areaChart({ series: [{ values: vals, color: neg ? '#ff8fa3' : '#7ef0ff', fill: true }], w: 340, h: height, pad: 6, fit: true });
 }
 const ago = iso => { const l = dayLabel(iso); return 'Actualizado ' + (l === 'Hoy' || l === 'Ayer' ? l.toLowerCase() : 'el ' + l); };
 
@@ -174,9 +222,10 @@ export function renderWealth(main) {
   snapWealth();
   const s = st(), b = breakdown(), h = history(), d = delta();
   const assets = s.accounts.filter(a => !kindOf(a).neg), debts = s.accounts.filter(a => kindOf(a).neg);
+  const trs = [...s.transfers].sort((a, z) => z.date.localeCompare(a.date) || z.created - a.created).slice(0, 5);
   // Reparto por tipo (solo lo que suma)
   const parts = KINDS.filter(k => !k.neg).map(k => ({ ...k, v: assets.filter(a => a.kind === k.id).reduce((t, a) => t + bal(a), 0) }));
-  if (b.goals > 0) parts.push({ id: 'goals', name: 'Huchas', icon: 'target', color: '#14b8a6', v: b.goals });
+  if (b.goals > 0) parts.push({ id: 'goals', name: 'Huchas', icon: 'piggy', color: '#14b8a6', v: b.goals });
   if (b.friends > 0) parts.push({ id: 'friends', name: 'Te deben', icon: 'user', color: '#ff9f43', v: b.friends });
   const shown = parts.filter(p => p.v > 0), sum = shown.reduce((t, p) => t + p.v, 0) || 1;
   const row = a => { const k = kindOf(a), v = bal(a), m = moves(a); return `<button class="tx" data-account="${a.id}">
@@ -210,12 +259,14 @@ export function renderWealth(main) {
   </section>
   ${assets.length ? `<section class="glass card"><div class="card-h"><h2>Cuentas y bienes</h2></div>${assets.sort((a, z) => bal(z) - bal(a)).map(row).join('')}</section>` : ''}
   ${debts.length ? `<section class="glass card"><div class="card-h"><h2>Préstamos y tarjetas</h2></div>${debts.map(row).join('')}</section>` : ''}
+  ${payAccounts().length >= 2 ? `<button class="btn cal" data-new-transfer="1">${icon('transfer', 18)}Transferir entre cuentas</button>` : ''}
+  ${trs.length ? `<section class="glass card"><div class="card-h"><h2>Últimas transferencias</h2></div>${trs.map(transferRow).join('')}</section>` : ''}
   ` : `<section class="glass card">${empty('Añade tus cuentas, efectivo, inversiones…<br>Pulsa + para empezar.', 'landmark')}</section>`}
   <section class="glass card">
     ${sw('goals', 'Sumar huchas', 'Actívalo si ese dinero no está ya en una de tus cuentas')}
     ${sw('debts', 'Sumar deudas con amigos', 'Lo que te deben suma y lo que debes resta')}
   </section>
-  <p class="about">Los gastos e ingresos que apuntas se restan o suman a la cuenta que elijas al apuntarlos.<br>Si el saldo no cuadra con el del banco, toca la cuenta y escribe el real.</p>`;
+  <p class="about">Los gastos e ingresos que apuntas se restan o suman a la cuenta que elijas al apuntarlos.<br>Para pasar dinero de una cuenta a otra (o pagar la tarjeta) usa una transferencia: no cuenta como gasto.<br>Si el saldo no cuadra con el del banco, toca la cuenta y escribe el real.</p>`;
 }
 
 // ---------- Crear / editar cuenta ----------
@@ -266,8 +317,10 @@ $('aSave').addEventListener('click', () => {
   const before = editing ? signed(editing) : 0;
   if (editing) Object.assign(editing, data);
   else st().accounts.push({ id: 'a' + uid(), ...data });
-  snapWealth(); store.save(); close(); rerender();
   const ch = (editing ? signed(editing) : 0) - before;
+  // Una corrección a mano también es un cambio de tu patrimonio: se apunta para que cuente en el mes
+  if (editing && ch) st().adjust.push({ date: today(), created: Date.now(), acc: editing.id, v: ch });
+  snapWealth(); store.save(); close(); rerender();
   toast(editing ? (ch ? `Saldo actualizado · ${ch > 0 ? '+' : '−'}${fmt(Math.abs(ch))}` : 'Cuenta actualizada') : 'Cuenta añadida', { icon: 'check' });
 });
 $('aDelete').addEventListener('click', () => {
@@ -276,8 +329,85 @@ $('aDelete').addEventListener('click', () => {
   snapWealth(); store.save(); close(); rerender(); toast('Cuenta eliminada');
 });
 
+// ---------- Transferencias entre cuentas ----------
+export function transferRow(t) {
+  const from = accName(t.from) || 'Cuenta eliminada', to = accName(t.to) || 'Cuenta eliminada';
+  return `<button class="tx" data-transfer="${t.id}">
+    <span class="tx-ic" style="--c:#8fa3ff">${icon('transfer', 20)}</span>
+    <span class="tx-main"><b>${esc(from)} → ${esc(to)}</b><small>${t.note ? esc(t.note) + ' · ' : 'Transferencia · '}${dayLabel(t.date)}</small></span>
+    <span class="tx-amt muted">${fmt(t.amount)}</span></button>`;
+}
+const tSheet = makeSheet('transferSheet', `
+  <h3 id="tTitle">Transferencia</h3>
+  <p class="muted sm center">Pasa dinero de una cuenta a otra o paga la tarjeta. No cuenta como gasto ni como ingreso.</p>
+  <div class="amount-wrap"><input id="tAmount" class="amt-in" inputmode="decimal" placeholder="0" autocomplete="off"><span class="cur">€</span></div>
+  <div class="field-label">Desde</div>
+  <div class="chips-pick" id="tFrom"></div>
+  <div class="field-label">Hacia</div>
+  <div class="chips-pick" id="tTo"></div>
+  <div class="fields">
+    <label class="field">${icon('pencil', 16)}<input id="tNote" placeholder="Concepto (opcional)" maxlength="60" autocomplete="off"></label>
+    <label class="field">${icon('calendar', 16)}<input id="tDate" type="date"></label>
+  </div>
+  <button class="btn primary" id="tSave" disabled>Transferir</button>
+  <button class="btn danger" id="tDelete" hidden>Eliminar transferencia</button>`);
+let tEditing = null, tFrom = '', tTo = '';
+const tChips = sel => payAccounts().map(a => `<button class="${a.id === sel ? 'on' : ''}" data-acc="${a.id}">${esc(a.name)}</button>`).join('');
+function tValidate() {
+  autosize($('tAmount'));
+  $('tSave').disabled = !(parseAmount($('tAmount').value) && tFrom && tTo && tFrom !== tTo);
+}
+function tPaint() { $('tFrom').innerHTML = tChips(tFrom); $('tTo').innerHTML = tChips(tTo); tValidate(); }
+$('tAmount').addEventListener('input', tValidate);
+$('tFrom').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  tFrom = b.dataset.acc;
+  if (tTo === tFrom) tTo = (payAccounts().find(a => a.id !== tFrom) || {}).id || '';   // no puede ser la misma
+  tPaint();
+});
+$('tTo').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  tTo = b.dataset.acc;
+  if (tTo === tFrom) tFrom = (payAccounts().find(a => a.id !== tTo) || {}).id || '';
+  tPaint();
+});
+export function openTransfer(t, amount = '') {
+  const list = payAccounts();
+  if (!t && list.length < 2) return toast('Añade al menos dos cuentas en Patrimonio para transferir');
+  tEditing = t || null;
+  tFrom = t ? t.from : defaultAcc() || list[0].id;
+  tTo = t ? t.to : (list.find(a => a.id !== tFrom) || {}).id || '';
+  $('tTitle').textContent = t ? 'Editar transferencia' : 'Transferencia';
+  $('tAmount').value = t ? toInput(t.amount) : amount;
+  $('tNote').value = t ? t.note : '';
+  $('tDate').value = t ? t.date : today();
+  $('tSave').textContent = t ? 'Guardar cambios' : 'Transferir';
+  $('tDelete').hidden = !t;
+  tPaint(); open(tSheet);
+  if (!t) setTimeout(() => $('tAmount').focus(), 300);
+}
+$('tSave').addEventListener('click', () => {
+  const amount = parseAmount($('tAmount').value);
+  if (!amount || !tFrom || !tTo || tFrom === tTo) return;
+  const prev = balOf(tFrom);
+  const data = { amount, from: tFrom, to: tTo, note: $('tNote').value.trim(), date: $('tDate').value || today() };
+  if (tEditing) Object.assign(tEditing, data);
+  else st().transfers.push({ id: 'r' + uid(), created: Date.now(), ...data });
+  snapWealth(); store.save(); close(); rerender();
+  toast(tEditing ? 'Transferencia actualizada' : `${fmt(amount)} de ${accName(tFrom)} a ${accName(tTo)}`, { icon: 'transfer' });
+  checkAccount(tFrom, prev);
+});
+$('tDelete').addEventListener('click', () => {
+  if (!tEditing || !confirm('¿Eliminar esta transferencia? El dinero vuelve a la cuenta de origen.')) return;
+  st().transfers = st().transfers.filter(t => t !== tEditing);
+  snapWealth(); store.save(); close(); rerender(); toast('Transferencia eliminada');
+});
+export const monthTransfers = (y, m) => st().transfers.filter(t => t.date.startsWith(monthKey(y, m)));
+
 // Clics que maneja este módulo
 export const wealthClicks = {
+  transfer: id => openTransfer(st().transfers.find(t => t.id === id)),
+  newTransfer: () => openTransfer(null),
   account: id => openAccount(st().accounts.find(a => a.id === id)),
   wealthOpt: k => { st().wealthOpts[k] = !st().wealthOpts[k]; snapWealth(); store.save(); rerender(); },
 };

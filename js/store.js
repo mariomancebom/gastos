@@ -47,7 +47,7 @@ const V = {
   obj: v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {}),
 };
 const EXP_IDS = EXP.map(c => c.id), INC_IDS = INC.map(c => c.id);
-const GOAL_ICONS = ['plane', 'home', 'car', 'laptop', 'gift', 'heart', 'sparkles', 'wallet', 'book', 'shirt'];
+const GOAL_ICONS = ['piggy', 'plane', 'home', 'car', 'laptop', 'gift', 'heart', 'sparkles', 'wallet', 'book', 'shirt'];
 const ACCOUNT_KINDS = ['bank', 'cash', 'savings', 'invest', 'crypto', 'property', 'loan'];
 const nowIso = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
@@ -72,7 +72,9 @@ export function normalize(s) {
     const r = V.obj(x.remind);
     const next = V.date(x.next, today);
     return { ...x, id: V.id(x.id, 's'), name: V.str(x.name, 40), amount: V.money(x.amount),
-      freq: V.one(x.freq, ['week', 'month', 'year'], 'month'), cat: V.one(x.cat, EXP_IDS, 'subs'), next,
+      freq: V.one(x.freq, ['week', 'month', 'year'], 'month'), next,
+      inc: x.inc === true,   // ingreso fijo (nómina…) en vez de un pago
+      cat: x.inc === true ? V.one(x.cat, INC_IDS, 'nomina') : V.one(x.cat, EXP_IDS, 'subs'),
       acc: typeof x.acc === 'string' && /^[\w-]{0,40}$/.test(x.acc) ? x.acc : null,   // cuenta de la que se cobra (null = la habitual)
       day: Math.min(31, Math.max(1, Math.round(Number(x.day)) || Number(next.slice(8, 10)))),
       remind: { days: (Array.isArray(r.days) ? r.days : [1, 0]).filter(d => [0, 1, 2, 3, 7].includes(d)),
@@ -89,6 +91,16 @@ export function normalize(s) {
   s.accounts = V.list(s.accounts).map(a => ({ ...a, id: V.id(a.id, 'a'), name: V.str(a.name, 40),   // patrimonio
     kind: V.one(a.kind, ACCOUNT_KINDS, 'bank'), balance: V.signed(a.balance), updated: V.date(a.updated),
     setAt: V.money(a.setAt) || Date.now() }));   // momento en que escribiste el saldo: los movimientos posteriores lo ajustan
+  // Transferencias entre cuentas: mueven dinero sin ser gasto ni ingreso
+  const accIds = s.accounts.map(a => a.id);
+  const accId = v => (typeof v === 'string' && /^[\w-]{1,40}$/.test(v) ? v : '');
+  s.transfers = V.list(s.transfers).map(t => ({ id: V.id(t.id, 'r'), created: V.money(t.created), date: V.date(t.date, today),
+    amount: V.money(t.amount), from: accId(t.from), to: accId(t.to), note: V.str(t.note, 60) })).filter(t => t.amount && t.from && t.to);
+  // Correcciones de saldo hechas a mano (para que cuenten en lo que ha variado tu patrimonio)
+  s.adjust = V.list(s.adjust).map(a => ({ date: V.date(a.date, today), created: V.money(a.created), acc: accId(a.acc), v: V.signed(a.v) }))
+    .filter(a => a.v && accIds.includes(a.acc)).slice(-500);
+  s.lastBackup = V.date(s.lastBackup);
+  s.backupSnooze = V.date(s.backupSnooze);
   const hist = V.obj(s.wealthHist);
   s.wealthHist = {};
   Object.keys(hist).forEach(k => { if (/^\d{4}-\d{2}$/.test(k)) s.wealthHist[k] = V.signed(hist[k]); });

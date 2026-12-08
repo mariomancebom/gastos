@@ -4,7 +4,7 @@ import { store, fmt, esc, parseAmount, uid, today, toInput, monthOnly } from './
 import { ring } from './charts.js';
 import { $, makeSheet, open, close, toast, modal, autosize, empty, rerender, confetti, go } from './ui.js';
 
-const ICONS = ['plane', 'home', 'car', 'laptop', 'gift', 'heart', 'sparkles', 'wallet', 'book', 'shirt'];
+const ICONS = ['piggy', 'plane', 'home', 'car', 'laptop', 'gift', 'heart', 'sparkles', 'wallet', 'book', 'shirt'];
 export const COLORS = [['#7c5cff', '#22d3ee'], ['#2ee6a6', '#14b8a6'], ['#ff5c8a', '#ffb547'], ['#3d8bff', '#7c5cff'], ['#ffb547', '#ff6b6b'], ['#c084fc', '#ff5c8a']];
 const colorOf = g => COLORS[g.color % COLORS.length];
 const pctOf = g => (g.target ? Math.min(100, g.saved / g.target * 100) : 0);
@@ -30,7 +30,7 @@ function forecast(g) {
 export function goalsCard() {
   const goals = store.state.goals;
   if (!goals.length) return `<section class="glass card"><div class="card-h"><h2>Huchas</h2></div>
-    <button class="cta" data-action="newGoal">${icon('sparkles', 20)}<span>Crea una hucha para ahorrar para un viaje, un móvil, un capricho…</span></button></section>`;
+    <button class="cta" data-action="newGoal">${icon('piggy', 20)}<span>Crea una hucha para ahorrar para un viaje, un móvil, un capricho…</span></button></section>`;
   return `<section class="glass card"><div class="card-h"><h2>Huchas</h2><button class="link" data-go="goals">Ver todas</button></div>
     <div class="goal-scroll">${goals.map(g => `
       <button class="goal-mini" data-goal="${g.id}">
@@ -72,7 +72,7 @@ export function renderGoals(main) {
         <button class="btn ghost sm-btn" data-goal-out="${g.id}">${icon('minus', 18, 2.4)}Retirar</button>
       </div>
     </section>`;
-  }).join('') : `<section class="glass card">${empty('Aún no tienes huchas.<br>Pulsa + para crear la primera.', 'sparkles')}</section>`}
+  }).join('') : `<section class="glass card">${empty('Aún no tienes huchas.<br>Pulsa + para crear la primera.', 'piggy')}</section>`}
   <p class="about">Las huchas son dinero que apartas para tus metas.<br>No cuentan como gasto en tu balance.</p>`;
 }
 
@@ -90,7 +90,7 @@ const sheet = makeSheet('goalSheet', `
   <label class="field wide" id="gDateField"><input id="gDeadline" type="date"></label>
   <button class="btn primary" id="gSave" disabled>Crear hucha</button>
   <button class="btn danger" id="gDelete" hidden>Eliminar hucha</button>`);
-let editing = null, gIcon = 'plane', gColor = 0;
+let editing = null, gIcon = 'piggy', gColor = 0;
 $('gDateField').insertAdjacentHTML('afterbegin', icon('calendar', 16));
 
 function paint() {
@@ -104,7 +104,7 @@ $('gColors').addEventListener('click', e => { const b = e.target.closest('button
 
 export function openGoal(g) {
   editing = g || null;
-  gIcon = g ? g.icon : 'plane'; gColor = g ? g.color : store.state.goals.length % COLORS.length;
+  gIcon = g ? g.icon : 'piggy'; gColor = g ? g.color : store.state.goals.length % COLORS.length;
   $('gTitle').textContent = g ? 'Editar hucha' : 'Nueva hucha';
   $('gName').value = g ? g.name : '';
   $('gTarget').value = g ? toInput(g.target) : '';
